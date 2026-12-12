@@ -517,7 +517,8 @@ function start() {
     Write-Host "  onglets enregistrés : $($saved.Tabs | ConvertTo-Json -Compress)"
     if ([Math]::Round($saved.SiteZooms.localhost * 100) -ne [int]$zoom) { $script:failures += "Le zoom de localhost n est pas enregistré ($zoom %)" }
     if ($saved.SiteZooms.PSObject.Properties.Name -contains '127.0.0.1') { $script:failures += 'Un site resté à 100 % ne devrait pas être enregistré' }
-    if (@($saved.Tabs).Count -ne 3 -or $saved.Tabs[1].Url -notlike '*deux.html' -or $saved.Tabs[1].GroupId -ne $groupId) {
+    # Groups get a new id at each start: compared with the tab the link was in.
+    if (@($saved.Tabs).Count -ne 3 -or $saved.Tabs[1].Url -notlike '*deux.html' -or -not $saved.Tabs[0].GroupId -or $saved.Tabs[1].GroupId -ne $saved.Tabs[0].GroupId) {
         $script:failures += 'Le lien ouvert au clic molette devrait être le 2e onglet, dans le groupe'
     }
     $app = Start-Navigatueur
