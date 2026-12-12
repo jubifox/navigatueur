@@ -1,0 +1,13 @@
+--------- beginning of main
+12-12 20:25:29.644  4274  4274 D NvPull  : down pullEnabled=true session=true
+12-12 20:25:29.748  4274  4274 D NvPull  : detail handled=1 scrollable=5 overscroll=3 top=true atTop=true
+12-12 20:25:29.752  4274  4274 D NvPull  : pulling
+12-12 20:25:32.195  4274  4274 D NvPull  : end reload=true
+12-12 20:25:39.120  4274  4274 D NvPull  : down pullEnabled=true session=true
+12-12 20:25:39.121  4274  4274 D NvPull  : detail handled=1 scrollable=5 overscroll=3 top=true atTop=true
+12-12 20:25:44.438  4274  4274 D NvPull  : down pullEnabled=true session=true
+12-12 20:25:44.439  4274  4274 D NvPull  : detail handled=1 scrollable=5 overscroll=3 top=false atTop=false
+12-12 20:26:21.688  4274  4274 D NvPull  : down pullEnabled=true session=true
+12-12 20:26:21.698  4274  4274 D NvPull  : detail handled=1 scrollable=5 overscroll=3 top=true atTop=true
+12-12 20:26:21.758  4274  4274 D NvPull  : pulling
+12-12 20:26:24.216  4274  4274 D NvPull  : end reload=true
