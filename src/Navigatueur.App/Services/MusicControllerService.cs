@@ -64,8 +64,24 @@ public partial class MusicControllerService : ObservableObject
     {
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += async (_, _) => await RefreshAsync();
+    }
+
+    /// <summary>Only asks Windows what's playing, every second, while the player is on screen: nothing else shows it.</summary>
+    public async void SetWatching(bool watching)
+    {
+        if (!watching)
+        {
+            _timer.Stop();
+            return;
+        }
+
         _timer.Start();
-        _ = InitializeAsync();
+        if (_manager is null)
+        {
+            await InitializeAsync();
+        }
+
+        await RefreshAsync();
     }
 
     private async Task InitializeAsync()

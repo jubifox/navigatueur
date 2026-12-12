@@ -4,13 +4,13 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Navigatueur.App.Services;
 using Navigatueur.Core;
+using Navigatueur.Core.Sites;
 
 namespace Navigatueur.App.ViewModels;
 
@@ -23,6 +23,9 @@ public partial class BrowserTabViewModel : ObservableObject
     public Guid Id { get; } = Guid.NewGuid();
 
     public string InitialUrl { get; }
+
+    /// <summary>The tab whose link opened this one, when it was placed in that tab's group.</summary>
+    public Guid? OpenerId { get; init; }
 
     public ObservableCollection<TabContextMenuEntry> ContextMenuItems { get; } = new();
 
@@ -121,6 +124,13 @@ public partial class BrowserTabViewModel : ObservableObject
     /// <summary>The current page can be darkened at all (not a Navigatueur page, not about:blank).</summary>
     public bool CanForceDark => ForceDarkService.Applies(AddressBarText);
 
+    /// <summary>How big the page is shown (1: normal size).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ZoomMenuHeader))]
+    private double zoomFactor = SiteZoomRules.Normal;
+
+    public string ZoomMenuHeader => ZoomFactor == SiteZoomRules.Normal ? "Zoom" : $"Zoom : {Math.Round(ZoomFactor * 100)} %";
+
     /// <summary>This tab's video sits in a picture-in-picture window that Navigatueur opened when the user switched away. Keeps the tab from being unloaded.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText))]
@@ -208,10 +218,14 @@ public partial class BrowserTabViewModel : ObservableObject
                 SiteAccentColorHex = null;
             }
         };
-        _onSourceChanged = (_, _) =>
+        _onSourceChanged = (_, e) =>
         {
             AddressBarText = _coreWebView2?.Source ?? AddressBarText;
             OnSiteMaybeChanged(AddressBarText);
+            if (e.IsNewDocument)
+            {
+                ApplySiteZoom();
+            }
         };
         _onDocumentTitleChanged = (_, _) =>
             Title = string.IsNullOrWhiteSpace(_coreWebView2?.DocumentTitle)
@@ -406,9 +420,21 @@ public partial class BrowserTabViewModel : ObservableObject
     }
 
     /// <summary>The WPF-level zoom control lives on the hosting WebView2 control, not CoreWebView2 — kept separate so this ViewModel only needs the Core surface for everything else.</summary>
-    public void AttachZoomHost(WebView2 webView) => _zoomHost = webView;
+    public void AttachZoomHost(WebView2 webView)
+    {
+        _zoomHost = webView;
+        _zoomHost.ZoomFactorChanged += OnZoomFactorChanged;
+        ApplySiteZoom();
+    }
 
-    public void DetachZoomHost() => _zoomHost = null;
+    public void DetachZoomHost()
+    {
+        if (_zoomHost is not null)
+        {
+            _zoomHost.ZoomFactorChanged -= OnZoomFactorChanged;
+            _zoomHost = null;
+        }
+    }
 
     /// <summary>
     /// Unhooks from the CoreWebView2 before it gets disposed, so the tab can
@@ -687,9 +713,6 @@ public partial class BrowserTabViewModel : ObservableObject
 
     // ------------------------------------------------------------- hover preview
 
-    /// <summary>Width the picture is decoded at: the card shows it about 260 px wide, this leaves room for a 150 % display.</summary>
-    private const int PreviewPixelWidth = 420;
-
     private DateTime _previewTakenAt;
     private int _previewRequest;
 
@@ -736,24 +759,12 @@ public partial class BrowserTabViewModel : ObservableObject
                 return;
             }
 
-            Preview = await Task.Run(() => DecodePreview(jpeg));
+            Preview = await PreviewDecoder.DecodeAsync(jpeg);
         }
-        catch (Exception ex) when (IsEngineGone(ex) || ex is NotSupportedException or IOException or FileFormatException)
+        catch (Exception ex) when (IsEngineGone(ex) || ex is NotSupportedException or IOException or FileFormatException or System.ComponentModel.Win32Exception)
         {
             // Keep the previous picture.
         }
-    }
-
-    private static ImageSource DecodePreview(byte[] jpeg)
-    {
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = PreviewPixelWidth;
-        image.StreamSource = new MemoryStream(jpeg);
-        image.EndInit();
-        image.Freeze();
-        return image;
     }
 
     [RelayCommand]
@@ -806,27 +817,57 @@ public partial class BrowserTabViewModel : ObservableObject
         }
     }
 
-    private const double ZoomStep = 0.1;
-    private const double MinZoom = 0.25;
-    private const double MaxZoom = 5.0;
+    // -------------------------------------------------------------------- zoom
 
     [RelayCommand]
-    private void ZoomIn() => SetZoom((_zoomHost?.ZoomFactor ?? 1.0) + ZoomStep);
+    private void ZoomIn() => SetZoom(SiteZoomRules.Next(ZoomFactor, larger: true));
 
     [RelayCommand]
-    private void ZoomOut() => SetZoom((_zoomHost?.ZoomFactor ?? 1.0) - ZoomStep);
+    private void ZoomOut() => SetZoom(SiteZoomRules.Next(ZoomFactor, larger: false));
 
     [RelayCommand]
-    private void ResetZoom() => SetZoom(1.0);
+    private void ResetZoom() => SetZoom(SiteZoomRules.Normal);
 
+    /// <summary>The user zoomed in the page itself (Ctrl + wheel): the engine only reports those, not what Navigatueur sets.</summary>
+    private void OnZoomFactorChanged(object? sender, EventArgs e) => SetZoom(_zoomHost?.ZoomFactor ?? ZoomFactor);
+
+    /// <summary>The user's choice, for this page and for the site's next visits.</summary>
     private void SetZoom(double factor)
     {
-        if (_zoomHost is null)
+        if (_zoomHost is null || _coreWebView2 is not { } core)
         {
             return;
         }
 
-        _zoomHost.ZoomFactor = Math.Clamp(factor, MinZoom, MaxZoom);
+        ShowZoom(SiteZoomRules.Clean(factor));
+        AppServices.SiteZoom.SetForSite(core.Source, ZoomFactor, _tabManager.IsPrivate);
+    }
+
+    /// <summary>Shows the page at the zoom its site was left at. Called each time another page arrives.</summary>
+    public void ApplySiteZoom() =>
+        ShowZoom(AppServices.SiteZoom.FactorFor(_coreWebView2?.Source is { } source && source != "about:blank" ? source : AddressBarText, _tabManager.IsPrivate));
+
+    /// <summary>A site's zoom was changed from any tab, or all of them were reset (null): this one follows if it's showing that site.</summary>
+    public void OnSiteZoomChanged(string? site)
+    {
+        if (site is null || SiteZoomRules.SiteKey(_coreWebView2?.Source) == site)
+        {
+            ApplySiteZoom();
+        }
+    }
+
+    /// <summary>
+    /// A zoom the engine is given stays for the next pages; one the user made
+    /// with the wheel is dropped at the next page. So it's always handed to
+    /// the engine, even when the page is already at that size.
+    /// </summary>
+    private void ShowZoom(double factor)
+    {
+        ZoomFactor = factor;
+        if (_zoomHost is not null)
+        {
+            _zoomHost.ZoomFactor = factor;
+        }
     }
 
     /// <summary>

@@ -11,6 +11,7 @@ const { Tab } = require("./tab");
 const url = require("../core/url");
 const { rank } = require("../core/suggestions");
 const shortcuts = require("../core/shortcuts");
+const siteZoom = require("../core/sitezoom");
 
 const SHELL_PRELOAD = path.join(__dirname, "..", "preload", "shell.js");
 const SHELL_DIR = path.join(__dirname, "..", "shell");
@@ -796,11 +797,7 @@ class NavWindow {
       case "zoom.in":
       case "zoom.out":
       case "zoom.reset":
-        if (tab && tab.wc) {
-          tab.zoom = command === "zoom.reset" ? 1 : Math.min(5, Math.max(0.25, Math.round((tab.zoom + (command === "zoom.in" ? 0.1 : -0.1)) * 10) / 10));
-          tab.wc.setZoomFactor(tab.zoom);
-          this.pushState();
-        }
+        if (tab) tab.setZoom(command === "zoom.reset" ? 1 : siteZoom.next(tab.zoom, command === "zoom.in"));
         break;
       case "page.pip":
         if (tab) tab.togglePictureInPicture();
@@ -884,7 +881,7 @@ class NavWindow {
       { label: "Favoris", submenu: this.bookmarksMenu() },
       { type: "separator" },
       {
-        label: "Zoom",
+        label: tab && tab.zoom !== 1 ? `Zoom : ${Math.round(tab.zoom * 100)} %` : "Zoom",
         submenu: [
           { label: "Agrandir", accelerator: "Ctrl+Plus", click: () => this.execute("zoom.in") },
           { label: "Réduire", accelerator: "Ctrl+-", click: () => this.execute("zoom.out") },

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Windows.Threading;
+using Navigatueur.Core.Sites;
 
 namespace Navigatueur.App.Services;
 
@@ -31,44 +32,24 @@ public sealed class PhishingProtectionService
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer _timer;
 
-    private volatile HashSet<string> _phishingDomains;
+    /// <summary>
+    /// Read in the background while the window builds (400 000 domains);
+    /// whoever needs the list before it's there waits, so no page ever loads
+    /// unchecked.
+    /// </summary>
+    private volatile Task<DomainSet> _phishingDomains = Task.Run(
+        () => LoadFromDisk(CacheFilePath) ?? LoadFromDisk(SnapshotFilePath) ?? DomainSet.Empty);
 
     public PhishingProtectionService()
     {
-        _phishingDomains = LoadFromDisk(CacheFilePath) ?? LoadFromDisk(SnapshotFilePath) ?? new HashSet<string>();
-
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
-        _timer.Tick += async (_, _) => await RefreshIfDueAsync();
+        _timer.Tick += (_, _) => Task.Run(RefreshIfDueAsync);
         _timer.Start();
 
-        _ = RefreshIfDueAsync();
+        _ = Task.Run(RefreshIfDueAsync);
     }
 
-    public bool IsPhishing(string? host)
-    {
-        if (string.IsNullOrEmpty(host))
-        {
-            return false;
-        }
-
-        var set = _phishingDomains;
-        var remainder = host;
-        while (true)
-        {
-            if (set.Contains(remainder))
-            {
-                return true;
-            }
-
-            var dot = remainder.IndexOf('.');
-            if (dot < 0)
-            {
-                return false;
-            }
-
-            remainder = remainder[(dot + 1)..];
-        }
-    }
+    public bool IsPhishing(string? host) => _phishingDomains.GetAwaiter().GetResult().Covers(host);
 
     private async Task RefreshIfDueAsync()
     {
@@ -77,19 +58,10 @@ public sealed class PhishingProtectionService
             return;
         }
 
-        HashSet<string> downloaded;
+        byte[] list;
         try
         {
-            var text = await _httpClient.GetStringAsync(ListUrl);
-            downloaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var line in text.Split('\n'))
-            {
-                var trimmed = line.Trim();
-                if (trimmed.Length > 0 && trimmed[0] != '#')
-                {
-                    downloaded.Add(trimmed);
-                }
-            }
+            list = await _httpClient.GetByteArrayAsync(ListUrl);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -97,7 +69,8 @@ public sealed class PhishingProtectionService
             return;
         }
 
-        if (downloaded.Count == 0)
+        var domains = DomainSet.Parse(list);
+        if (domains.Count == 0)
         {
             return;
         }
@@ -105,28 +78,23 @@ public sealed class PhishingProtectionService
         try
         {
             Directory.CreateDirectory(CacheDirectory);
-            await File.WriteAllLinesAsync(CacheFilePath, downloaded);
+            await File.WriteAllBytesAsync(CacheFilePath, list);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Non-fatal: the in-memory set below is still updated for this session.
         }
 
-        _phishingDomains = downloaded;
+        _phishingDomains = Task.FromResult(domains);
     }
 
-    private static HashSet<string>? LoadFromDisk(string path)
+    private static DomainSet? LoadFromDisk(string path)
     {
         try
         {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            return new HashSet<string>(File.ReadLines(path), StringComparer.OrdinalIgnoreCase);
+            return File.Exists(path) ? DomainSet.Parse(File.ReadAllBytes(path)) : null;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }

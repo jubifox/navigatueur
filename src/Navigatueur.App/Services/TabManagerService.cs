@@ -130,15 +130,42 @@ public partial class TabManagerService : ObservableObject
         return tab;
     }
 
-    /// <summary>Opens a link next to the current tab without switching to it (middle-click / Ctrl+click on a favorite or history entry).</summary>
+    /// <summary>
+    /// Opens a link of <paramref name="opener"/>'s page that asked for a new
+    /// tab (middle click, Ctrl+click, target="_blank") and switches to it. A
+    /// page in a group keeps its links in that group, right after it.
+    /// </summary>
+    public BrowserTabViewModel OpenTabFrom(BrowserTabViewModel opener, string url)
+    {
+        if (GroupShowing(opener) is not { } group)
+        {
+            return OpenTab(url);
+        }
+
+        var tab = new BrowserTabViewModel(url, this) { GroupId = group.Id, OpenerId = opener.Id };
+        AttachTabHandlers(tab);
+        Tabs.Insert(TabPlacement.AfterOpener(Tabs.Select(t => t.OpenerId).ToList(), Tabs.IndexOf(opener), opener.Id), tab);
+
+        // The new tab is the one shown: it must be visible in the column too.
+        group.IsCollapsed = false;
+        ActivateTab(tab);
+        TabOpened?.Invoke(tab);
+        return tab;
+    }
+
+    /// <summary>Opens a link next to the current tab, in its group, without switching to it (middle-click / Ctrl+click on a favorite or history entry).</summary>
     public BrowserTabViewModel OpenBackgroundTab(string url)
     {
-        var tab = new BrowserTabViewModel(url, this) { IsSuspended = true };
+        var tab = new BrowserTabViewModel(url, this) { IsSuspended = true, GroupId = ActiveTab is null ? null : GroupShowing(ActiveTab)?.Id };
         AttachTabHandlers(tab);
         var index = ActiveTab is null ? Tabs.Count : Tabs.IndexOf(ActiveTab) + 1;
         Tabs.Insert(Math.Clamp(index, 0, Tabs.Count), tab);
         return tab;
     }
+
+    /// <summary>The group a tab is listed under, if any. A pinned tab sits with the pinned ones, whatever its group.</summary>
+    private TabGroup? GroupShowing(BrowserTabViewModel tab) =>
+        tab.IsPinned || !Tabs.Contains(tab) ? null : Groups.FirstOrDefault(g => g.Id == tab.GroupId);
 
     /// <summary>The home page everywhere, private windows included: the global setting, not this manager's (possibly throwaway) copy.</summary>
     private static string HomePageUrl =>

@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Threading;
+using Navigatueur.Core.Sites;
 
 namespace Navigatueur.App.Services;
 
@@ -92,55 +93,34 @@ public sealed class AdBlockService
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly DispatcherTimer _timer;
 
-    private volatile HashSet<string> _blockedDomains;
-    private volatile string _cosmeticScript;
+    private sealed record Rules(DomainSet BlockedDomains, string PageScript);
+
+    /// <summary>
+    /// Read in the background while the window builds; whoever needs the
+    /// rules before they're there waits, so no page ever loads unprotected.
+    /// </summary>
+    private volatile Task<Rules> _rules = Task.Run(LoadFromDisk);
 
     public AdBlockService()
     {
-        _blockedDomains = LoadFromDisk(CacheFilePath) ?? LoadFromDisk(SnapshotFilePath) ?? new HashSet<string>();
-        _cosmeticScript = BuildInjectionScript(
-            LoadJsonFromDisk<Dictionary<string, List<string>>>(CosmeticCacheFilePath) ?? new Dictionary<string, List<string>>(),
-            LoadJsonFromDisk<Dictionary<string, List<string[]>>>(SetScriptletCacheFilePath) ?? new Dictionary<string, List<string[]>>());
-
+        // Off the UI thread: going through the lists' 200 000 lines would freeze it.
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
-        _timer.Tick += async (_, _) => await RefreshIfDueAsync();
+        _timer.Tick += (_, _) => Task.Run(RefreshIfDueAsync);
         _timer.Start();
 
-        _ = RefreshIfDueAsync();
+        _ = Task.Run(RefreshIfDueAsync);
     }
 
-    public bool IsBlocked(string? host)
-    {
-        if (string.IsNullOrEmpty(host))
-        {
-            return false;
-        }
+    private Rules CurrentRules => _rules.GetAwaiter().GetResult();
 
-        var set = _blockedDomains;
-        var remainder = host;
-        while (true)
-        {
-            if (set.Contains(remainder))
-            {
-                return true;
-            }
-
-            var dot = remainder.IndexOf('.');
-            if (dot < 0)
-            {
-                return false;
-            }
-
-            remainder = remainder[(dot + 1)..];
-        }
-    }
+    public bool IsBlocked(string? host) => CurrentRules.BlockedDomains.Covers(host);
 
     /// <summary>
     /// A self-contained script (safe to inject on every page, every site):
     /// it looks up the current hostname against the cosmetic rule table
     /// client-side and, only if there's a match, hides those elements.
     /// </summary>
-    public string GetCosmeticInjectionScript() => _cosmeticScript;
+    public string GetCosmeticInjectionScript() => CurrentRules.PageScript;
 
     private async Task RefreshIfDueAsync()
     {
@@ -183,8 +163,7 @@ public sealed class AdBlockService
             // Non-fatal: the in-memory data below is still updated for this session.
         }
 
-        _blockedDomains = domains;
-        _cosmeticScript = BuildInjectionScript(cosmetic, setScriptlets);
+        _rules = Task.FromResult(new Rules(DomainSet.From(domains), PageRulesScript.Build(cosmetic, setScriptlets)));
     }
 
     private static void ExtractRules(
@@ -259,117 +238,19 @@ public sealed class AdBlockService
         }
     }
 
-    private static string BuildInjectionScript(
-        Dictionary<string, List<string>> cosmetic,
-        Dictionary<string, List<string[]>> setScriptlets)
-    {
-        if (cosmetic.Count == 0 && setScriptlets.Count == 0)
-        {
-            return string.Empty;
-        }
+    private static Rules LoadFromDisk() => new(
+        LoadDomains(CacheFilePath) ?? LoadDomains(SnapshotFilePath) ?? DomainSet.Empty,
+        PageRulesScript.Build(
+            LoadJsonFromDisk<Dictionary<string, List<string>>>(CosmeticCacheFilePath) ?? new(),
+            LoadJsonFromDisk<Dictionary<string, List<string[]>>>(SetScriptletCacheFilePath) ?? new()));
 
-        var hideRulesJson = JsonSerializer.Serialize(cosmetic);
-        var setRulesJson = JsonSerializer.Serialize(setScriptlets);
-        return $$"""
-        (function() {
-          var hideRules = {{hideRulesJson}};
-          var setRules = {{setRulesJson}};
-          var host = location.hostname;
-          var selectors = [];
-          var setters = [];
-          while (host) {
-            if (hideRules[host]) selectors = selectors.concat(hideRules[host]);
-            if (setRules[host]) setters = setters.concat(setRules[host]);
-            var dot = host.indexOf('.');
-            if (dot < 0) break;
-            host = host.slice(dot + 1);
-          }
-
-          if (selectors.length > 0) {
-            var css = selectors.map(function(s) { return s + '{display:none!important}'; }).join('\n');
-            function injectCss() {
-              try {
-                var style = document.createElement('style');
-                style.textContent = css;
-                (document.head || document.documentElement).appendChild(style);
-              } catch (e) {}
-            }
-            injectCss();
-            document.addEventListener('DOMContentLoaded', injectCss);
-          }
-
-          if (setters.length > 0) {
-            var parseValue = function(raw) {
-              if (raw === 'undefined') return undefined;
-              if (raw === 'false') return false;
-              if (raw === 'true') return true;
-              if (raw === 'null') return null;
-              if (raw === "''" || raw === '""' || raw === '') return '';
-              if (raw === 'noopFunc') return function() {};
-              if (raw === 'trueFunc') return function() { return true; };
-              if (raw === 'falseFunc') return function() { return false; };
-              if (/^-?\d+$/.test(raw)) return parseInt(raw, 10);
-              if (raw.length > 1 && (raw[0] === "'" || raw[0] === '"') && raw[raw.length - 1] === raw[0]) {
-                return raw.slice(1, -1);
-              }
-              return undefined;
-            };
-            // Faithful (simplified) port of uBO's set-constant scriptlet: traps a
-            // property chain so it always reads back a fixed value, no matter what
-            // the page's own script assigns — e.g. neutralizes
-            // ytInitialPlayerResponse.adPlacements before YouTube's player reads it.
-            var trapChain = function(owner, chain, value) {
-              var pos = chain.indexOf('.');
-              if (pos === -1) {
-                try {
-                  Object.defineProperty(owner, chain, {
-                    configurable: true,
-                    get: function() { return value; },
-                    set: function() {},
-                  });
-                } catch (e) {}
-                return;
-              }
-              var prop = chain.slice(0, pos);
-              var rest = chain.slice(pos + 1);
-              var v = owner[prop];
-              if (v && typeof v === 'object') {
-                trapChain(v, rest, value);
-                return;
-              }
-              try {
-                Object.defineProperty(owner, prop, {
-                  configurable: true,
-                  get: function() { return v; },
-                  set: function(a) {
-                    v = a;
-                    if (a && typeof a === 'object') trapChain(a, rest, value);
-                  },
-                });
-              } catch (e) {}
-            };
-            for (var i = 0; i < setters.length; i++) {
-              try {
-                trapChain(window, setters[i][0], parseValue(setters[i][1]));
-              } catch (e) {}
-            }
-          }
-        })();
-        """;
-    }
-
-    private static HashSet<string>? LoadFromDisk(string path)
+    private static DomainSet? LoadDomains(string path)
     {
         try
         {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            return new HashSet<string>(File.ReadLines(path), StringComparer.OrdinalIgnoreCase);
+            return File.Exists(path) ? DomainSet.Parse(File.ReadAllBytes(path)) : null;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -386,7 +267,7 @@ public sealed class AdBlockService
 
             return JsonSerializer.Deserialize<T>(File.ReadAllText(path));
         }
-        catch (Exception ex) when (ex is IOException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
         }

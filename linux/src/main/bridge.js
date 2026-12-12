@@ -72,6 +72,7 @@ class Bridge {
         maxLiveTabs: s.maxLiveTabs,
         autoPip: s.isAutoPictureInPictureEnabled,
         rememberedPermissions: this.store.permissionsFile.value.length,
+        zoomedSites: Object.keys(s.siteZooms).length,
       },
       shortcuts: shortcuts.CATALOG.map((d) => ({
         id: d.id,
@@ -316,6 +317,9 @@ class Bridge {
         break;
       case "forceDark.reset":
         this.nav.forceDark.clear();
+        break;
+      case "siteZoom.reset":
+        this.nav.siteZoom.clear();
         break;
       case "shortcuts.resetAll":
         store.updateSettings((s) => (s.shortcutOverrides = {}));

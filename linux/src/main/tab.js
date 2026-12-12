@@ -6,6 +6,8 @@ const path = require("path");
 const crypto = require("crypto");
 const { WebContentsView } = require("electron");
 const { NEW_TAB_URL, isInternal, displayHost } = require("../core/url");
+const { siteKey } = require("../core/forcedark");
+const siteZoom = require("../core/sitezoom");
 const { errorPage } = require("./error-page");
 
 const PAGE_PRELOAD = path.join(__dirname, "..", "preload", "page.js");
@@ -119,7 +121,7 @@ class Tab {
       wc.debugger.attach("1.3");
     } catch {}
     this.applyForceDark(this.url);
-    wc.setZoomFactor(this.zoom);
+    this.applyZoom();
     wc.setAudioMuted(this.muted);
 
     wc.on("did-start-loading", () => {
@@ -147,6 +149,7 @@ class Tab {
       this.errorUrl = null;
       if (displayHost(url) !== displayHost(this.url)) this.favicon = null;
       this.url = url;
+      this.applyZoom();
       this.syncNavigation();
       if (!win.isPrivate) win.app.store.recordVisit(url, wc.getTitle());
       changed();
@@ -186,6 +189,8 @@ class Tab {
     wc.on("leave-html-full-screen", () => win.setPageFullScreen(this, false));
     wc.on("found-in-page", (_e, result) => win.sendToToolbar("find-result", result));
     wc.on("context-menu", (_e, params) => win.pageContextMenu(this, params));
+    // Ctrl + wheel: Electron only says so, zooming is up to the app.
+    wc.on("zoom-changed", (_e, direction) => this.setZoom(siteZoom.next(this.zoom, direction === "in")));
     wc.on("before-input-event", (event, input) => win.handleKey(event, input));
     wc.on("will-navigate", (event) => win.guardNavigation(this, event));
     wc.on("will-redirect", (event) => win.guardNavigation(this, event));
@@ -261,6 +266,26 @@ class Tab {
     if (this.forceDarkApplied === wanted) return;
     this.forceDarkApplied = wanted;
     this.cdp("Emulation.setAutoDarkModeOverride", { enabled: wanted });
+  }
+
+  /** Shows the page at the zoom its site was left at. */
+  applyZoom() {
+    this.zoom = this.window.app.siteZoom.factorFor(this.url, this.window.isPrivate);
+    if (this.wc) this.wc.setZoomFactor(this.zoom);
+  }
+
+  /** The user's choice, for this page and for the site's next visits. */
+  setZoom(factor) {
+    if (!this.wc) return;
+    this.zoom = factor;
+    this.wc.setZoomFactor(factor);
+    this.window.app.siteZoom.setForSite(this.url, factor, this.window.isPrivate);
+    this.window.tabChanged(this);
+  }
+
+  /** A site's zoom was changed from any tab, or all of them were reset (null). */
+  siteZoomChanged(site) {
+    if (site === null || siteKey(this.url) === site) this.applyZoom();
   }
 
   get isForceDark() {

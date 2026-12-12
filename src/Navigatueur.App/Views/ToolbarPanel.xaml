@@ -191,7 +191,7 @@
                                 <MenuItem.Icon><Path Data="{StaticResource IconPuzzle}" Style="{StaticResource MenuIcon}" /></MenuItem.Icon>
                             </MenuItem>
                             <Separator />
-                            <MenuItem Header="Zoom">
+                            <MenuItem Header="{Binding ActiveTab.ZoomMenuHeader, FallbackValue=Zoom}">
                                 <MenuItem.Icon><Path Data="{StaticResource IconZoomIn}" Style="{StaticResource MenuIcon}" /></MenuItem.Icon>
                                 <MenuItem Header="Agrandir" Tag="zoom.in" Click="OnCommandClick" InputGestureText="Ctrl++" />
                                 <MenuItem Header="Réduire" Tag="zoom.out" Click="OnCommandClick" InputGestureText="Ctrl+-" />

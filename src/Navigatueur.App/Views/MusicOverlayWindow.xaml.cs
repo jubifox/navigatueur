@@ -17,6 +17,7 @@ public partial class MusicOverlayWindow : Window
     {
         InitializeComponent();
         DataContext = AppServices.MusicController;
+        IsVisibleChanged += (_, _) => AppServices.MusicController.SetWatching(IsVisible);
     }
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragMove();

@@ -42,6 +42,7 @@ public static class InternalPageBridge
         AppServices.SearchEngine.PropertyChanged += (_, _) => Invalidate();
         AppServices.Update.PropertyChanged += (_, _) => Invalidate();
         AppServices.ForceDark.Changed += (_, _) => Invalidate();
+        AppServices.SiteZoom.Changed += _ => Invalidate();
     }
 
     /// <summary>Something the pages display changed; open internal pages should ask <see cref="BuildState"/> again.</summary>
@@ -201,6 +202,7 @@ public static class InternalPageBridge
                 autoPip = settings.IsAutoPictureInPictureEnabled,
                 defaultBrowser = new { registered = DefaultBrowser.IsRegistered, isDefault = DefaultBrowser.IsDefault },
                 rememberedPermissions = AppServices.PermissionStore.Count,
+                zoomedSites = AppServices.SiteZoom.SiteCount,
             },
             shortcuts = ShortcutCatalog.All
                 .Where(d => d.IsCustomizable)
@@ -413,6 +415,9 @@ public static class InternalPageBridge
                 break;
             case "forceDark.reset":
                 AppServices.ForceDark.ClearSiteChoices();
+                break;
+            case "siteZoom.reset":
+                AppServices.SiteZoom.Clear();
                 break;
             case "extensions.open":
                 shell?.Execute(ShellCommandIds.OpenExtensions);

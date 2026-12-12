@@ -29,6 +29,8 @@ public static class AppServices
 
     public static ForceDarkService ForceDark { get; } = new(CurrentSettings);
 
+    public static SiteZoomService SiteZoom { get; } = new(CurrentSettings);
+
     public static SearchEngineService SearchEngine { get; } = new(CurrentSettings);
 
     public static UpdateService Update { get; } = new();

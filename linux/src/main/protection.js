@@ -8,6 +8,8 @@ const readline = require("readline");
 const { app } = require("electron");
 const { DomainSet } = require("../core/domains");
 const forceDark = require("../core/forcedark");
+const { siteKey } = forceDark;
+const siteZoom = require("../core/sitezoom");
 
 class Protection {
   constructor(store, resourcesDir) {
@@ -117,4 +119,37 @@ class ForceDark {
   }
 }
 
-module.exports = { Protection, ForceDark };
+/** The zoom of each site, from one visit to the next (private windows: this session only). */
+class SiteZoom {
+  constructor(store) {
+    this.store = store;
+    this.privateSites = {};
+  }
+
+  factorFor(url, isPrivate) {
+    const saved = siteZoom.factorFor(url, this.store.settings.siteZooms);
+    return isPrivate ? siteZoom.factorFor(url, this.privateSites, saved) : saved;
+  }
+
+  setForSite(url, factor, isPrivate) {
+    const site = siteKey(url);
+    if (!site) return;
+    const saved = this.store.settings.siteZooms;
+    if (isPrivate) {
+      siteZoom.setForSite(url, factor, this.privateSites, siteZoom.factorFor(url, saved));
+    } else {
+      // Not updateSettings: it refreshes the whole interface, and one turn of the wheel goes through several zooms.
+      siteZoom.setForSite(url, factor, saved);
+      this.store.saveSettings();
+    }
+    this.store.emit("sitezoom", site);
+  }
+
+  clear() {
+    this.privateSites = {};
+    this.store.updateSettings((s) => (s.siteZooms = {}));
+    this.store.emit("sitezoom", null);
+  }
+}
+
+module.exports = { Protection, ForceDark, SiteZoom };

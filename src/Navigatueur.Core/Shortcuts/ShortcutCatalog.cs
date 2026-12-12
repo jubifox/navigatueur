@@ -21,6 +21,11 @@ public static class ShortcutCommands
     public const string OpenDownloads = "downloads.open";
     public const string OpenSettings = "settings.open";
 
+    /// <summary>Fixed, not customizable. Handled here rather than by the engine, whose Ctrl+0 goes back to the site's remembered zoom instead of 100 %.</summary>
+    public const string ZoomIn = "zoom.in";
+    public const string ZoomOut = "zoom.out";
+    public const string ZoomReset = "zoom.reset";
+
     /// <summary>Ctrl+1…Ctrl+8 jump to that tab; fixed, not customizable.</summary>
     public const string SelectTabPrefix = "tab.select.";
 
@@ -73,6 +78,13 @@ public static class ShortcutCatalog
             Def(ShortcutCommands.OpenDownloads, "Téléchargements", CategoryWindow, "Ctrl+J"),
             Def(ShortcutCommands.OpenSettings, "Paramètres", CategoryWindow, "Ctrl+Comma"),
         };
+
+        static ShortcutDefinition Fixed(string id, string label, params string[] gestures) =>
+            Def(id, label, CategoryNavigation, gestures) with { IsCustomizable = false };
+
+        list.Add(Fixed(ShortcutCommands.ZoomIn, "Agrandir la page", "Ctrl+Plus", "Ctrl+Shift+Plus"));
+        list.Add(Fixed(ShortcutCommands.ZoomOut, "Réduire la page", "Ctrl+Minus"));
+        list.Add(Fixed(ShortcutCommands.ZoomReset, "Taille réelle de la page", "Ctrl+0"));
 
         for (var i = 1; i <= 8; i++)
         {

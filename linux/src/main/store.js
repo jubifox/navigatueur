@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
   maxLiveTabs: 4,
   isForceDarkEnabled: false,
   forceDarkSites: {},
+  siteZooms: {},
   isAutoPictureInPictureEnabled: true,
   shortcutOverrides: {},
   interface: {
@@ -116,9 +117,13 @@ class Store extends EventEmitter {
 
   updateSettings(change) {
     change(this.settings);
+    this.saveSettings();
+    this.emit("settings");
+  }
+
+  saveSettings() {
     this.settingsFile.value = this.settings;
     this.settingsFile.save();
-    this.emit("settings");
   }
 
   // ------------------------------------------------------------- history

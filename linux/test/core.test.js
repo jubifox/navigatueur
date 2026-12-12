@@ -6,6 +6,7 @@ const url = require("../src/core/url");
 const { rank } = require("../src/core/suggestions");
 const { DomainSet } = require("../src/core/domains");
 const { isNewer, pickAsset } = require("../src/core/versions");
+const siteZoom = require("../src/core/sitezoom");
 
 test("addresses that already have a scheme pass through", () => {
   assert.strictEqual(url.normalize("https://example.com"), "https://example.com");
@@ -77,4 +78,29 @@ test("updates: versions and the right file", () => {
   const assets = ["NavigatueurSetup-0.22.0.exe", "Navigatueur-Linux-0.22.0-x86_64.AppImage", "Navigatueur-Android-0.22.0-arm64-v8a.apk"];
   assert.strictEqual(pickAsset(assets, "x64"), "Navigatueur-Linux-0.22.0-x86_64.AppImage");
   assert.strictEqual(pickAsset(assets, "arm64"), null);
+});
+
+test("site zoom: remembered per host, nothing kept at the normal size", () => {
+  const sites = {};
+  siteZoom.setForSite("https://www.example.com/a", 1.25, sites);
+  assert.deepStrictEqual(sites, { "example.com": 1.25 });
+  assert.strictEqual(siteZoom.factorFor("https://example.com/b", sites), 1.25);
+  assert.strictEqual(siteZoom.factorFor("https://docs.example.com/", sites), 1);
+  assert.strictEqual(siteZoom.factorFor("navigatueur://home/index.html", sites), 1);
+  siteZoom.setForSite("https://example.com/", 1, sites);
+  assert.deepStrictEqual(sites, {});
+
+  // Private window: back to normal on a site zoomed elsewhere is a choice too.
+  const privateSites = {};
+  siteZoom.setForSite("https://example.com/", 1, privateSites, 1.5);
+  assert.strictEqual(siteZoom.factorFor("https://example.com/", privateSites, 1.5), 1);
+  assert.strictEqual(siteZoom.factorFor("https://example.com/", { "example.com": "x" }), 1);
+});
+
+test("site zoom: steps", () => {
+  assert.strictEqual(siteZoom.next(1, true), 1.1);
+  assert.strictEqual(siteZoom.next(1, false), 0.9);
+  assert.strictEqual(siteZoom.next(1.3, true), 1.5);
+  assert.strictEqual(siteZoom.next(5, true), 5);
+  assert.strictEqual(siteZoom.next(0.25, false), 0.25);
 });

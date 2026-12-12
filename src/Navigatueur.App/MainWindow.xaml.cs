@@ -464,13 +464,13 @@ public partial class MainWindow : Window, IShellCommands
             case ShellCommandIds.ToggleForceDarkForSite:
                 active?.ToggleForceDarkForSiteCommand.Execute(null);
                 break;
-            case ShellCommandIds.ZoomIn:
+            case ShortcutCommands.ZoomIn:
                 active?.ZoomInCommand.Execute(null);
                 break;
-            case ShellCommandIds.ZoomOut:
+            case ShortcutCommands.ZoomOut:
                 active?.ZoomOutCommand.Execute(null);
                 break;
-            case ShellCommandIds.ZoomReset:
+            case ShortcutCommands.ZoomReset:
                 active?.ResetZoomCommand.Execute(null);
                 break;
             case ShellCommandIds.ToggleMusic:

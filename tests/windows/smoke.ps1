@@ -58,6 +58,20 @@ public static class SmokeNative {
         }, IntPtr.Zero);
         return titles.ToArray();
     }
+
+    // Window classes, registered messages and clipboard formats share one table per
+    // Windows session, which this reads: 16 000 entries for every program together.
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClipboardFormatName(uint format, System.Text.StringBuilder name, int max);
+
+    public static int CountSharedNames(string prefix) {
+        int count = 0;
+        var name = new System.Text.StringBuilder(300);
+        for (uint i = 0xC000; i <= 0xFFFF; i++) {
+            name.Clear();
+            if (GetClipboardFormatName(i, name, 300) > 0 && name.ToString().StartsWith(prefix, StringComparison.Ordinal)) count++;
+        }
+        return count;
+    }
 }
 "@
 [SmokeNative]::SetProcessDPIAware() | Out-Null
@@ -175,6 +189,35 @@ function Assert-Alive($Process, [string] $When) {
         $script:failures += "Navigatueur s'est fermé tout seul ($When), code $($Process.ExitCode)"
         throw "Navigatueur exited during: $When"
     }
+}
+
+# WPF objects made on thread-pool threads leave a window class behind each time
+# (tab previews did: after a few days, no program could open a window anymore).
+function Assert-NoLeakedWindowClass([string] $When) {
+    $leaked = [SmokeNative]::CountSharedNames('HwndWrapper[Navigatueur;.NET TP Worker;')
+    Write-Host "  classes de fenêtre laissées par des threads temporaires : $leaked"
+    if ($leaked -gt 0) { $script:failures += "$leaked classe(s) de fenêtre laissée(s) par des threads temporaires ($When)" }
+}
+
+# Waits for the window's title (the page's, then " — Navigatueur") to match, and returns it.
+function Wait-Title($Process, [string] $Pattern, [string] $Expectation) {
+    for ($i = 0; $i -lt 40; $i++) {
+        $Process.Refresh()
+        if ($Process.MainWindowTitle -match $Pattern) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Host "  titre : $($Process.MainWindowTitle)"
+    if ($Process.MainWindowTitle -notmatch $Pattern) {
+        $script:failures += "$Expectation (titre : $($Process.MainWindowTitle), attendu : $Pattern)"
+    }
+    return $Process.MainWindowTitle
+}
+
+function Send-ZoomWheel([int] $Delta) {
+    [SmokeNative]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
+    [SmokeNative]::mouse_event(0x0800, 0, 0, [uint32]$Delta, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
+    [SmokeNative]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 800
 }
 
 function Start-Navigatueur {
@@ -312,6 +355,7 @@ try {
     Start-Sleep -Seconds 2
 
     Assert-Alive $app 'raccourcis'
+    Assert-NoLeakedWindowClass 'mode immersif'
     Stop-Process -Id $app.Id -Force
     Start-Sleep -Seconds 2
 
@@ -415,6 +459,72 @@ function start() {
     Move-Mouse $cx $cy 1200
     Assert-Alive $app 'image dans l image'
     Stop-Process -Id $app.Id -Force
+    Start-Sleep -Seconds 2
+
+    # --------------------------------- zoom per site, links of grouped tabs
+    Write-Host '== Zoom retenu par site, lien ouvert dans le groupe'
+    # The same two pages under two names, "localhost" and "127.0.0.1": two sites. Each
+    # page is one big link, and its title says how big it's shown.
+    $siteDir = Join-Path $env:TEMP 'navigatueur-site'
+    New-Item -ItemType Directory -Force -Path $siteDir | Out-Null
+    foreach ($page in @(@('un', 'http://localhost:8123/deux.html'), @('deux', 'http://127.0.0.1:8123/un.html'))) {
+        Set-Content -Path (Join-Path $siteDir "$($page[0]).html") -Encoding utf8 -Value @"
+<!doctype html><html><head><meta charset="utf-8"><title>…</title></head><body style="background:#246;color:#fff;font:40px Segoe UI">
+<a href="$($page[1])" style="position:fixed;inset:0;color:#fff;padding:80px">Page $($page[0])</a>
+<script>function show() { document.title = 'page $($page[0]) zoom ' + Math.round(devicePixelRatio * 100) + ' ' + location.hostname; } show(); setInterval(show, 200);</script>
+</body></html>
+"@
+    }
+    $server = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', "`"$siteDir`"" -PassThru -WindowStyle Hidden
+    Write-Settings -Mode 'Immersive'
+    $settingsPath = Join-Path $settingsDir 'settings.json'
+    $json = Get-Content $settingsPath -Raw | ConvertFrom-Json
+    $groupId = $json.Groups[0].Id
+    $json.Tabs = @(
+        [ordered]@{ Url = 'http://localhost:8123/un.html'; IsPinned = $false; GroupId = $groupId },
+        [ordered]@{ Url = 'https://navigatueur.home/index.html'; IsPinned = $false })
+    $json.ActiveTabIndex = 0
+    $json | ConvertTo-Json -Depth 6 | Set-Content $settingsPath -Encoding utf8
+    $app = Start-Navigatueur
+    Wait-Title $app 'page un zoom 100 localhost' 'la page de test doit s ouvrir à 100 %' | Out-Null
+    Send-ZoomWheel 120
+    $title = Wait-Title $app 'page un zoom 1[1-9]\d localhost' 'Ctrl + molette doit agrandir la page'
+    $zoom = if ($title -match 'zoom (\d+)') { $Matches[1] } else { '?' }
+
+    # Middle click: the link opens in a new tab, still in the group, at its site's zoom.
+    [SmokeNative]::mouse_event(0x0020, 0, 0, 0, [UIntPtr]::Zero)
+    [SmokeNative]::mouse_event(0x0040, 0, 0, 0, [UIntPtr]::Zero)
+    Wait-Title $app "page deux zoom $zoom localhost" 'une autre page du site, ouverte au clic molette, doit garder son zoom' | Out-Null
+    Move-Mouse 12 $cy 900
+    Save-Shot 'clic-molette-dans-le-groupe' | Out-Null
+    Move-Mouse $cx $cy 1600
+
+    Click-At $cx $cy
+    Wait-Title $app 'page un zoom 100 127\.0\.0\.1' 'un autre site doit s ouvrir à 100 %' | Out-Null
+    Send-Keys @($VK_MENU, 0x25)
+    Wait-Title $app "page deux zoom $zoom localhost" 'en revenant sur le site, son zoom doit revenir' | Out-Null
+    Send-Keys @($VK_CONTROL, 0x30)
+    Wait-Title $app 'page deux zoom 100 localhost' 'Ctrl+0 doit revenir à 100 %' | Out-Null
+    Send-ZoomWheel 120
+    Wait-Title $app "page deux zoom $zoom localhost" 'Ctrl + molette après Ctrl+0' | Out-Null
+    Assert-NoLeakedWindowClass 'zoom par site'
+
+    # Closed normally: what it wrote is what the next start brings back.
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(20000)) { $script:failures += 'Navigatueur ne s est pas fermé normalement' }
+    $saved = Get-Content $settingsPath -Raw | ConvertFrom-Json
+    Write-Host "  zooms enregistrés : $($saved.SiteZooms | ConvertTo-Json -Compress)"
+    Write-Host "  onglets enregistrés : $($saved.Tabs | ConvertTo-Json -Compress)"
+    if ([Math]::Round($saved.SiteZooms.localhost * 100) -ne [int]$zoom) { $script:failures += "Le zoom de localhost n est pas enregistré ($zoom %)" }
+    if ($saved.SiteZooms.PSObject.Properties.Name -contains '127.0.0.1') { $script:failures += 'Un site resté à 100 % ne devrait pas être enregistré' }
+    if (@($saved.Tabs).Count -ne 3 -or $saved.Tabs[1].Url -notlike '*deux.html' -or $saved.Tabs[1].GroupId -ne $groupId) {
+        $script:failures += 'Le lien ouvert au clic molette devrait être le 2e onglet, dans le groupe'
+    }
+    $app = Start-Navigatueur
+    Wait-Title $app "page deux zoom $zoom localhost" 'après un redémarrage, le zoom du site doit être retrouvé' | Out-Null
+    Save-Shot 'zoom-retrouve-apres-redemarrage' | Out-Null
+    Stop-Process -Id $app.Id -Force
+    Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
 
     # --------------------------------------------- custom + private window

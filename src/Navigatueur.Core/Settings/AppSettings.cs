@@ -68,6 +68,9 @@ public sealed class AppSettings
     /// <summary>Per-site exceptions to <see cref="IsForceDarkEnabled"/>: host (without "www.") to darkened or not. See Sites.ForceDarkRules.</summary>
     public Dictionary<string, bool> ForceDarkSites { get; set; } = new();
 
+    /// <summary>Sites left at another size than normal: host (without "www.") to zoom factor. See Sites.SiteZoomRules.</summary>
+    public Dictionary<string, double> SiteZooms { get; set; } = new();
+
     /// <summary>Switching away from a tab whose video is playing moves that video into a picture-in-picture window, and coming back puts it back in the page.</summary>
     public bool IsAutoPictureInPictureEnabled { get; set; } = true;
 

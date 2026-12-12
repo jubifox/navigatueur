@@ -44,7 +44,7 @@ function makeState(overrides = {}) {
         { id: "Bing", name: "Bing" }, { id: "Google", name: "Google" }, { id: "DuckDuckGo", name: "DuckDuckGo" },
         { id: "Qwant", name: "Qwant" }, { id: "Ecosia", name: "Ecosia" },
       ],
-      adBlock: true, phishing: true, suspendMinutes: 15, maxLiveTabs: 3, autoPip: true, rememberedPermissions: 2,
+      adBlock: true, phishing: true, suspendMinutes: 15, maxLiveTabs: 3, autoPip: true, rememberedPermissions: 2, zoomedSites: 0,
       defaultBrowser: { registered: true, isDefault: false },
     },
     shortcuts: [
@@ -262,6 +262,20 @@ test("settings: forced dark mode shows its per-site choices and can reset them",
   assert.match(await page.textContent("#forceDarkSitesText"), /3 sites réglés à part/);
   await page.click("#forceDarkReset");
   assert.deepStrictEqual(await lastOfType(page, "nv:action"), { type: "nv:action", name: "forceDark.reset" });
+});
+
+test("settings: zoomed sites are counted and can be reset", async (browser) => {
+  const { page } = await openPage(browser, "settings.html");
+  await deliver(page, makeState());
+  assert.match(await page.textContent("#zoomedSitesText"), /Aucun site zoomé/);
+  assert.strictEqual(await page.isDisabled("#zoomedSitesReset"), true);
+
+  await deliver(page, makeState({ navigation: { zoomedSites: 1 } }));
+  assert.match(await page.textContent("#zoomedSitesText"), /^1 site garde son propre zoom/);
+  await deliver(page, makeState({ navigation: { zoomedSites: 4 } }));
+  assert.match(await page.textContent("#zoomedSitesText"), /^4 sites gardent leur propre zoom/);
+  await page.click("#zoomedSitesReset");
+  assert.deepStrictEqual(await lastOfType(page, "nv:action"), { type: "nv:action", name: "siteZoom.reset" });
 });
 
 test("settings: the panels' own image row is greyed out while they follow the new-tab page", async (browser) => {

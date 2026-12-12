@@ -9,7 +9,7 @@ const { app, protocol, net, ipcMain, dialog, session: electronSession, BrowserWi
 const { Store } = require("./store");
 const { NavWindow } = require("./window");
 const { Bridge } = require("./bridge");
-const { Protection, ForceDark } = require("./protection");
+const { Protection, ForceDark, SiteZoom } = require("./protection");
 const shortcuts = require("../core/shortcuts");
 const urlCore = require("../core/url");
 
@@ -41,6 +41,7 @@ class Navigatueur {
   start() {
     this.store = new Store();
     this.forceDark = new ForceDark(this.store);
+    this.siteZoom = new SiteZoom(this.store);
     this.protection = new Protection(this.store, windowsResources);
     this.bridge = new Bridge(this);
     this.shortcutMap = shortcuts.buildMap(this.store.settings.shortcutOverrides);
@@ -48,6 +49,7 @@ class Navigatueur {
 
     this.store.on("settings", () => this.onSettingsChanged());
     this.store.on("forcedark", () => this.forEachTab((tab) => tab.applyForceDark(tab.url)) || this.invalidatePages());
+    this.store.on("sitezoom", (site) => this.forEachTab((tab) => tab.siteZoomChanged(site)) || this.invalidatePages());
     this.store.on("bookmarks", () => this.invalidatePages(true));
     this.store.on("history", () => this.invalidatePages());
 

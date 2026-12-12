@@ -65,6 +65,15 @@ sleep 8
 shot page-wikipedia
 alive "chargement d'une page" || true
 
+echo "== Zoom retenu pour le site"
+xdotool keydown ctrl; xdotool click 4; xdotool click 4; xdotool keyup ctrl
+sleep 3
+shot page-wikipedia-zoomee
+echo "  zooms enregistrés : $(jq -c .siteZooms "$DATA/settings.json" 2>&1)"
+if ! jq -e '.siteZooms["fr.wikipedia.org"] > 1' "$DATA/settings.json" > /dev/null 2>&1; then
+  failures+=("Ctrl + molette devrait agrandir la page et retenir le zoom du site")
+fi
+
 echo "== Onglets"
 key ctrl+t
 sleep 3

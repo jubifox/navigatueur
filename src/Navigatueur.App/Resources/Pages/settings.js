@@ -275,6 +275,14 @@
       : darkSites + " site" + (darkSites > 1 ? "s" : "") + " réglé" + (darkSites > 1 ? "s" : "") + " à part depuis le menu ⋯.";
     $("#forceDarkReset").disabled = darkSites === 0;
 
+    var zoomed = navigation.zoomedSites || 0;
+    $("#zoomedSitesText").textContent = zoomed === 0
+      ? "Le zoom choisi sur un site (Ctrl + molette) est retenu pour vos prochaines visites. Aucun site zoomé pour l'instant."
+      : zoomed === 1
+        ? "1 site garde son propre zoom d'une visite à l'autre."
+        : zoomed + " sites gardent leur propre zoom d'une visite à l'autre.";
+    $("#zoomedSitesReset").disabled = zoomed === 0;
+
     var remembered = navigation.rememberedPermissions || 0;
     $("#permissionsText").textContent = remembered === 0
       ? "Aucune décision mémorisée : chaque site demande avant d'utiliser la caméra, le micro, la position…"

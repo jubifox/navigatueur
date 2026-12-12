@@ -165,6 +165,7 @@ public partial class BrowserTabView : UserControl
         InternalPageBridge.StateInvalidated += OnInternalStateInvalidated;
         AppServices.Theme.PropertyChanged += OnThemePropertyChanged;
         AppServices.ForceDark.Changed += OnForceDarkChanged;
+        AppServices.SiteZoom.Changed += OnSiteZoomChanged;
 
         ViewModel.AttachCoreWebView2(core);
         ViewModel.AttachZoomHost(webView);
@@ -282,6 +283,8 @@ public partial class BrowserTabView : UserControl
     /// <summary>The forced dark mode was switched (globally or for a site): this page follows straight away.</summary>
     private void OnForceDarkChanged(object? sender, EventArgs e) => ViewModel?.ApplyForceDark();
 
+    private void OnSiteZoomChanged(string? site) => ViewModel?.OnSiteZoomChanged(site);
+
     // ------------------------------------------------------ internal pages
 
     private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -343,12 +346,12 @@ public partial class BrowserTabView : UserControl
     /// <summary>
     /// Links opening a new browsing context (target="_blank", window.open, ctrl+click...)
     /// default to a bare, chrome-less popup window outside the app's tab strip.
-    /// Redirect them into a proper Navigatueur tab instead.
+    /// Redirect them into a proper Navigatueur tab instead, in this tab's group if it has one.
     /// </summary>
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
-        ViewModel?.TabManager.OpenTab(e.Uri);
+        ViewModel?.TabManager.OpenTabFrom(ViewModel, e.Uri);
     }
 
     // -------------------------------------------------------- permissions
@@ -439,6 +442,7 @@ public partial class BrowserTabView : UserControl
         InternalPageBridge.StateInvalidated -= OnInternalStateInvalidated;
         AppServices.Theme.PropertyChanged -= OnThemePropertyChanged;
         AppServices.ForceDark.Changed -= OnForceDarkChanged;
+        AppServices.SiteZoom.Changed -= OnSiteZoomChanged;
 
         // A suspended tab can't answer pending permission prompts: deny them rather than leave the page waiting.
         while (_pendingPermissions.Count > 0)
